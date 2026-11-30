@@ -264,6 +264,7 @@ func ensureWildcardIngress(ctx context.Context, clientset *kubernetes.Clientset,
 		Name:      "ownpreview-wildcard",
 		Namespace: kedaNamespace,
 		Spec: networkingv1.IngressSpec{
+			IngressClassName: new("nginx"),
 			Rules: []networkingv1.IngressRule{
 				{
 					Host: fmt.Sprintf("*.%s", wildcardDomain),
