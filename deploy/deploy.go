@@ -30,6 +30,32 @@ type Deployer interface {
 	Deploy(ctx context.Context, req DeployRequest) error
 }
 
+const loadingPageHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Starting your preview</title>
+	<style>
+		:root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+		body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: #101827; color: #f3f4f6; }
+		main { max-width: 32rem; padding: 2rem; text-align: center; }
+		.spinner { width: 2.5rem; height: 2.5rem; margin: 0 auto 1.5rem; border: 4px solid #475569; border-top-color: #60a5fa; border-radius: 50%; animation: spin 0.8s linear infinite; }
+		h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
+		p { margin: 0; color: #cbd5e1; line-height: 1.6; }
+		@keyframes spin { to { transform: rotate(360deg); } }
+		@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+	</style>
+</head>
+<body>
+	<main>
+		<div class="spinner" role="status" aria-label="Loading"></div>
+		<h1>Your preview is starting</h1>
+		<p>We're waking up your application. This page will refresh automatically.</p>
+	</main>
+</body>
+</html>`
+
 type k8sDeployer struct {
 	client    *kubernetes.Clientset
 	dynClient *dynamic.DynamicClient
@@ -123,31 +149,7 @@ func (kd *k8sDeployer) Deploy(ctx context.Context, req DeployRequest) error {
 		"labels":    labels,
 	}
 
-	interceptorRoute := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "http.keda.sh/v1beta1",
-			"kind":       "InterceptorRoute",
-			"metadata":   kedaMetadata,
-			"spec": map[string]any{
-				"target": map[string]any{
-					"service": appName,
-					"port":    int64(80),
-				},
-				"rules": []any{
-					map[string]any{
-						"hosts": []any{req.Host},
-					},
-				},
-				"scalingMetric": map[string]any{
-					"requestRate": map[string]any{
-						"targetValue": int64(100),
-						"window":      "1m",
-						"granularity": "1s",
-					},
-				},
-			},
-		},
-	}
+	interceptorRoute := newInterceptorRoute(req, appName, kd.namespace, labels)
 
 	irGVR := schema.GroupVersionResource{
 		Group:    "http.keda.sh",
@@ -199,4 +201,48 @@ func (kd *k8sDeployer) Deploy(ctx context.Context, req DeployRequest) error {
 	log.DebugContext(ctx, "scaled object created")
 
 	return nil
+}
+
+func newInterceptorRoute(req DeployRequest, appName, namespace string, labels map[string]string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "http.keda.sh/v1beta1",
+			"kind":       "InterceptorRoute",
+			"metadata": map[string]any{
+				"name":      appName,
+				"namespace": namespace,
+				"labels":    labels,
+			},
+			"spec": map[string]any{
+				"target": map[string]any{
+					"service": appName,
+					"port":    int64(80),
+				},
+				"rules": []any{
+					map[string]any{
+						"hosts": []any{req.Host},
+					},
+				},
+				"scalingMetric": map[string]any{
+					"requestRate": map[string]any{
+						"targetValue": int64(100),
+						"window":      "1m",
+						"granularity": "1s",
+					},
+				},
+				"coldStart": map[string]any{
+					"placeholder": map[string]any{
+						"response": map[string]any{
+							"body": loadingPageHTML,
+							"headers": map[string]any{
+								"Content-Type": "text/html; charset=utf-8",
+								"Refresh":      "5",
+							},
+							"statusCode": int64(503),
+						},
+					},
+				},
+			},
+		},
+	}
 }
